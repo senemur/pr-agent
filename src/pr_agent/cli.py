@@ -13,6 +13,15 @@ from rich.table import Table
 from pr_agent import __version__
 from pr_agent.agent import AgentStep, IssueSolverAgent, PRReviewer, ReviewRunResult, SolveResult
 from pr_agent.config import get_settings
+from pr_agent.evals import (
+    EvalReport,
+    EvalTaskResult,
+    get_eval_tasks,
+    load_eval_report,
+    render_comparison_markdown,
+    run_eval_suite,
+    save_eval_report,
+)
 from pr_agent.github import GitHubAPIError, GitHubClient, parse_issue_url
 from pr_agent.llm import LLMError, Message, create_llm_router
 from pr_agent.sandbox import SandboxMode, create_sandbox
@@ -361,6 +370,121 @@ def solve(
         f"[dim]tokens={result.total_tokens} cost=${result.total_cost_usd:.6f} "
         f"trace={trace_path}[/dim]"
     )
+
+
+@app.command(name="eval")
+def run_eval(
+    tasks: Annotated[
+        str | None,
+        typer.Option("--tasks", help="Comma-separated task IDs to run (default: all 10 tasks)."),
+    ] = None,
+    limit: Annotated[
+        int | None,
+        typer.Option("--limit", help="Optional maximum number of tasks to run."),
+    ] = None,
+    sandbox_mode: Annotated[
+        SandboxMode,
+        typer.Option("--sandbox", help="Sandbox mode: 'auto', 'docker', or 'local'."),
+    ] = "auto",
+    max_steps: Annotated[
+        int,
+        typer.Option("--max-steps", help="Maximum agent steps per task."),
+    ] = 12,
+    fallback: Annotated[
+        bool,
+        typer.Option("--fallback", help="Benchmark the configured fallback model."),
+    ] = False,
+    label: Annotated[
+        str | None,
+        typer.Option("--label", help="Custom label for this benchmark run."),
+    ] = None,
+    out_dir: Annotated[
+        Path,
+        typer.Option("--out-dir", help="Directory where JSON and Markdown reports are saved."),
+    ] = Path("evals/results"),
+) -> None:
+    """Run the Mini SWE-bench hidden-grader evaluation suite and export metrics."""
+    settings = get_settings()
+    task_ids = [t.strip() for t in tasks.split(",") if t.strip()] if tasks else None
+    try:
+        selected = get_eval_tasks(task_ids)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    if limit is not None:
+        selected = selected[:limit]
+
+    run_label = label or ("fallback" if fallback else "primary")
+
+    def _on_task_done(res: EvalTaskResult, idx: int, total: int) -> None:
+        badge = "[green]PASS[/green]" if res.passed else (
+            "[red]FAIL (FP)[/red]" if res.false_positive else "[red]FAIL[/red]"
+        )
+        console.print(
+            f"  [{idx}/{total}] [cyan]{res.task_id}[/cyan] -> {badge} "
+            f"[dim](steps={res.steps}, {res.duration_s}s, {res.total_tokens} tok, "
+            f"${res.total_cost_usd:.5f})[/dim]"
+        )
+
+    async def _run() -> EvalReport:
+        router = create_llm_router(settings)
+        console.print(
+            f"[bold]Running Mini SWE-bench Eval[/bold] tasks={len(selected)} "
+            f"label=[cyan]{run_label}[/cyan] sandbox=[yellow]{sandbox_mode}[/yellow]"
+        )
+        return await run_eval_suite(
+            selected,
+            router,
+            label=run_label,
+            sandbox_mode=sandbox_mode,
+            max_steps=max_steps,
+            use_fallback_only=fallback,
+            on_task_done=_on_task_done,
+        )
+
+    try:
+        report = asyncio.run(_run())
+    except (RuntimeError, LLMError) as exc:
+        console.print(f"[red]Eval failed:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    json_path, md_path = save_eval_report(report, out_dir)
+    console.print(
+        Panel(
+            f"Model: [cyan]{report.model}[/cyan] ({report.provider}) | "
+            f"Sandbox: {report.sandbox_mode}\n"
+            f"Pass@1 (Hidden Grader): [bold green]{report.passed_count}/{report.total_tasks} "
+            f"({report.pass_at_1_pct}%)[/bold green] | "
+            f"False Positives: {report.false_positive_count}\n"
+            f"Avg Steps: {report.avg_steps} | Avg Time: {report.avg_duration_s}s | "
+            f"Total Cost: ${report.total_cost_usd:.6f}\n"
+            f"Reports saved: {json_path} & {md_path}",
+            title=f"Eval Summary — {report.label}",
+            border_style="green" if report.pass_at_1_pct >= 70 else "yellow",
+        )
+    )
+
+
+@app.command(name="eval-compare")
+def eval_compare(
+    report_files: Annotated[
+        list[Path],
+        typer.Argument(..., help="Two or more saved eval JSON report paths to compare."),
+    ],
+    out: Annotated[
+        Path | None,
+        typer.Option("--out", help="Optional Markdown file path to save the comparison table."),
+    ] = None,
+) -> None:
+    """Compare two or more saved eval JSON reports side-by-side."""
+    reports = [load_eval_report(p) for p in report_files]
+    md = render_comparison_markdown(reports)
+    console.print(md)
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(md, encoding="utf-8")
+        console.print(f"[green]Saved comparison table to {out}[/green]")
 
 
 if __name__ == "__main__":
