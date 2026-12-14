@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+dist/
+build/
+
+# Environment & secrets
+.env
+.env.local
+
+# Testing & linting
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Agent runtime outputs
+traces/
+.sandbox_tmp/
+
+# IDE
+.vscode/
+.idea/
