@@ -1,0 +1,719 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PR Agent — AI-Native Control Plane</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --surface: #121826;
+      --surface-2: #192235;
+      --border: #253047;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --accent: #60a5fa;
+      --accent-2: #818cf8;
+      --green: #34d399;
+      --yellow: #fbbf24;
+      --red: #f87171;
+      --radius: 12px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      background: rgba(18, 24, 38, 0.85);
+      backdrop-filter: blur(10px);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .header-inner {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 1.05rem;
+      letter-spacing: -0.01em;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--accent), var(--green));
+      box-shadow: 0 0 12px rgba(96, 165, 250, 0.7);
+    }
+    .status-pills {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      font-size: 0.75rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--muted);
+      font-family: var(--mono);
+    }
+    .pill.ok { border-color: rgba(52, 211, 153, 0.4); color: var(--green); }
+    .pill.warn { border-color: rgba(251, 191, 36, 0.4); color: var(--yellow); }
+    .container {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 24px 20px 60px;
+    }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 22px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 12px;
+      flex-wrap: wrap;
+    }
+    .tab-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      padding: 8px 16px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.9rem;
+      transition: all 0.15s ease;
+    }
+    .tab-btn:hover { color: var(--text); background: var(--surface); }
+    .tab-btn.active {
+      color: var(--text);
+      background: var(--surface-2);
+      border-color: var(--border);
+    }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .grid {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+    }
+    .card + .card { margin-top: 16px; }
+    h2 { font-size: 1rem; margin-bottom: 12px; color: var(--text); }
+    h3 { font-size: 0.9rem; margin-bottom: 8px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    label {
+      display: block;
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-bottom: 5px;
+      margin-top: 12px;
+    }
+    label:first-of-type { margin-top: 0; }
+    input[type="text"], input[type="number"], textarea, select {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 9px 12px;
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 0.88rem;
+    }
+    textarea { min-height: 95px; resize: vertical; }
+    .row { display: flex; gap: 10px; align-items: center; }
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 12px;
+      font-size: 0.84rem;
+      color: var(--muted);
+    }
+    .btn {
+      margin-top: 14px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #07101e;
+      font-weight: 700;
+      border: none;
+      padding: 10px 16px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.88rem;
+      width: 100%;
+    }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-green { background: var(--green); color: #052014; width: auto; }
+    .btn-red { background: transparent; border: 1px solid rgba(248, 113, 113, 0.5); color: var(--red); width: auto; }
+    .job-item {
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      margin-bottom: 8px;
+      cursor: pointer;
+      transition: border-color 0.15s;
+    }
+    .job-item:hover, .job-item.selected { border-color: var(--accent); }
+    .job-title { font-size: 0.86rem; font-weight: 600; word-break: break-word; }
+    .job-meta { font-size: 0.75rem; color: var(--muted); margin-top: 4px; display: flex; justify-content: space-between; font-family: var(--mono); }
+    .badge {
+      display: inline-block;
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 6px;
+      text-transform: uppercase;
+      font-family: var(--mono);
+    }
+    .badge.awaiting_approval, .badge.warning, .badge.medium { background: rgba(251, 191, 36, 0.16); color: var(--yellow); }
+    .badge.approved, .badge.completed, .badge.low, .badge.pass { background: rgba(52, 211, 153, 0.16); color: var(--green); }
+    .badge.failed, .badge.rejected, .badge.critical, .badge.high, .badge.fail { background: rgba(248, 113, 113, 0.16); color: var(--red); }
+    .badge.running, .badge.queued, .badge.suggestion { background: rgba(96, 165, 250, 0.16); color: var(--accent); }
+    .finding {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-top: 10px;
+    }
+    .finding-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 6px; }
+    .mono { font-family: var(--mono); font-size: 0.8rem; }
+    .hitl-bar {
+      margin-top: 16px;
+      padding: 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(251, 191, 36, 0.45);
+      background: rgba(251, 191, 36, 0.06);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .hitl-actions { display: flex; gap: 10px; }
+    .hitl-actions .btn { margin-top: 0; }
+    .stream-log {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      max-height: 360px;
+      overflow-y: auto;
+    }
+    .step-line { padding: 6px 0; border-bottom: 1px solid rgba(37, 48, 71, 0.5); }
+    .step-line:last-child { border-bottom: none; }
+    pre.diff {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      line-height: 1.45;
+    }
+    .diff-add { color: var(--green); }
+    .diff-del { color: var(--red); }
+    .diff-hunk { color: var(--accent); }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.84rem;
+      margin-top: 10px;
+    }
+    th, td {
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    th { color: var(--muted); font-weight: 600; font-size: 0.76rem; text-transform: uppercase; }
+    .bar-bg { width: 120px; height: 8px; background: var(--bg); border-radius: 99px; overflow: hidden; display: inline-block; vertical-align: middle; margin-right: 8px; }
+    .bar-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--green)); }
+    .empty { color: var(--muted); font-size: 0.88rem; padding: 18px 0; text-align: center; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span>PR Agent</span>
+        <span class="pill">AI-Native Control Plane</span>
+      </div>
+      <div class="status-pills" id="health-pills">
+        <span class="pill">Checking environment...</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="review">PR Reviewer + HITL Approval</button>
+      <button class="tab-btn" data-tab="solve">Issue Solver (Live SSE)</button>
+      <button class="tab-btn" data-tab="evals">Mini SWE-bench Evals &amp; Traces</button>
+    </div>
+
+    <!-- TAB 1: PR REVIEWER -->
+    <section class="panel active" id="tab-review">
+      <div class="grid">
+        <div>
+          <div class="card">
+            <h2>Start Automated PR Review</h2>
+            <label for="pr-url">GitHub PR URL or shorthand</label>
+            <input type="text" id="pr-url" placeholder="owner/repo#123 or https://github.com/..." />
+            <div class="checkbox-row">
+              <input type="checkbox" id="review-fallback" />
+              <span>Use fallback provider only</span>
+            </div>
+            <button class="btn" id="btn-start-review">Run Structured Review</button>
+            <p class="mono" style="margin-top:10px;color:var(--muted);font-size:0.74rem;">
+              Human-in-the-Loop: reviews always pause in <b>awaiting_approval</b> before posting to GitHub.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Review Jobs</h3>
+            <div id="review-job-list"><div class="empty">No review runs yet.</div></div>
+          </div>
+        </div>
+        <div class="card" id="review-detail">
+          <div class="empty">Start a PR review or select a job from the left to inspect findings and approve posting.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: ISSUE SOLVER -->
+    <section class="panel" id="tab-solve">
+      <div class="grid">
+        <div>
+          <div class="card">
+            <h2>Autonomous Issue Solver</h2>
+            <label for="solve-repo">Local Git Repository Path</label>
+            <input type="text" id="solve-repo" placeholder="C:\path\to\local\repo" />
+            <label for="solve-issue">Issue / Bug Description</label>
+            <textarea id="solve-issue" placeholder="Describe the bug and expected behavior..."></textarea>
+            <div class="row">
+              <div style="flex:1">
+                <label for="solve-sandbox">Sandbox</label>
+                <select id="solve-sandbox">
+                  <option value="auto">auto (Docker if ready)</option>
+                  <option value="docker">docker (--network none)</option>
+                  <option value="local">local</option>
+                </select>
+              </div>
+              <div style="width:110px">
+                <label for="solve-steps">Max Steps</label>
+                <input type="number" id="solve-steps" value="12" min="1" max="50" />
+              </div>
+            </div>
+            <label for="solve-cmd">Test Command</label>
+            <input type="text" id="solve-cmd" value="pytest" />
+            <div class="checkbox-row">
+              <input type="checkbox" id="solve-fallback" />
+              <span>Use fallback provider only</span>
+            </div>
+            <button class="btn" id="btn-start-solve">Launch Solver Agent</button>
+          </div>
+          <div class="card">
+            <h3>Solver Jobs</h3>
+            <div id="solve-job-list"><div class="empty">No solver runs yet.</div></div>
+          </div>
+        </div>
+        <div class="card" id="solve-detail">
+          <div class="empty">Launch an autonomous solver job to watch live tool-calling steps and inspect the resulting git diff.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: EVALS & TRACES -->
+    <section class="panel" id="tab-evals">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;">
+          <h2>Mini SWE-bench Model Benchmarks (Hidden Grader)</h2>
+          <button class="btn" style="width:auto;margin-top:0;padding:6px 12px;" id="btn-refresh-evals">Refresh</button>
+        </div>
+        <div id="evals-container"><div class="empty">Loading saved benchmark reports...</div></div>
+      </div>
+      <div class="card">
+        <h2>Recent Execution Traces</h2>
+        <div id="traces-container"><div class="empty">Loading execution traces...</div></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const state = { jobs: [], selectedReviewId: null, selectedSolveId: null, eventSource: null };
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, c => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[c]));
+    }
+
+    function formatDiff(diffText) {
+      if (!diffText) return '<div class="empty">No diff generated.</div>';
+      const lines = diffText.split("\n").map(line => {
+        if (line.startsWith("+") && !line.startsWith("+++")) return `<span class="diff-add">${esc(line)}</span>`;
+        if (line.startsWith("-") && !line.startsWith("---")) return `<span class="diff-del">${esc(line)}</span>`;
+        if (line.startsWith("@@")) return `<span class="diff-hunk">${esc(line)}</span>`;
+        return esc(line);
+      });
+      return `<pre class="diff">${lines.join("\n")}</pre>`;
+    }
+
+    // Tab switching
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+        document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+        if (btn.dataset.tab === "evals") loadEvalsAndTraces();
+      });
+    });
+
+    async function loadHealth() {
+      try {
+        const res = await fetch("/api/health");
+        const h = await res.json();
+        const pills = [
+          `<span class="pill ${h.gemini_configured ? 'ok' : 'warn'}">Gemini: ${h.gemini_configured ? esc(h.gemini_model) : 'missing'}</span>`,
+          `<span class="pill ${h.fallback_configured ? 'ok' : ''}">Fallback: ${h.fallback_configured ? esc(h.fallback_model) : 'off'}</span>`,
+          `<span class="pill ${h.github_token_configured ? 'ok' : 'warn'}">GitHub: ${h.github_token_configured ? 'ready' : 'read-only'}</span>`,
+          `<span class="pill ${h.docker_sandbox_ready ? 'ok' : 'warn'}">Docker: ${h.docker_sandbox_ready ? 'sandbox ready' : 'local fallback'}</span>`,
+        ];
+        document.getElementById("health-pills").innerHTML = pills.join("");
+      } catch (err) {
+        document.getElementById("health-pills").innerHTML = `<span class="pill warn">API unreachable</span>`;
+      }
+    }
+
+    async function loadJobs() {
+      const res = await fetch("/api/jobs");
+      state.jobs = await res.json();
+      renderJobLists();
+    }
+
+    function renderJobLists() {
+      const reviewJobs = state.jobs.filter(j => j.kind === "review");
+      const solveJobs = state.jobs.filter(j => j.kind === "solve");
+
+      const rEl = document.getElementById("review-job-list");
+      rEl.innerHTML = reviewJobs.length ? reviewJobs.map(j => `
+        <div class="job-item ${j.id === state.selectedReviewId ? 'selected' : ''}" onclick="selectReview('${j.id}')">
+          <div class="job-title">${esc(j.title)}</div>
+          <div class="job-meta">
+            <span class="badge ${j.status}">${esc(j.status)}</span>
+            <span>${j.tokens} tok · $${(j.cost_usd || 0).toFixed(5)}</span>
+          </div>
+        </div>
+      `).join("") : '<div class="empty">No review runs yet.</div>';
+
+      const sEl = document.getElementById("solve-job-list");
+      sEl.innerHTML = solveJobs.length ? solveJobs.map(j => `
+        <div class="job-item ${j.id === state.selectedSolveId ? 'selected' : ''}" onclick="selectSolve('${j.id}')">
+          <div class="job-title">${esc(j.title)}</div>
+          <div class="job-meta">
+            <span class="badge ${j.status}">${esc(j.status)}</span>
+            <span>${j.tokens} tok · $${(j.cost_usd || 0).toFixed(5)}</span>
+          </div>
+        </div>
+      `).join("") : '<div class="empty">No solver runs yet.</div>';
+    }
+
+    async function selectReview(jobId) {
+      state.selectedReviewId = jobId;
+      renderJobLists();
+      const res = await fetch(`/api/jobs/${jobId}`);
+      const job = await res.json();
+      renderReviewDetail(job);
+      if (job.status === "queued" || job.status === "running") {
+        watchJobStream(jobId, async () => {
+          await loadJobs();
+          if (state.selectedReviewId === jobId) {
+            const updated = await (await fetch(`/api/jobs/${jobId}`)).json();
+            renderReviewDetail(updated);
+          }
+        });
+      }
+    }
+
+    function renderReviewDetail(job) {
+      const el = document.getElementById("review-detail");
+      if (job.status === "queued" || job.status === "running") {
+        el.innerHTML = `<h2>${esc(job.title)}</h2><p class="mono" style="color:var(--accent)">Status: ${esc(job.status)} — analyzing PR diff...</p>`;
+        return;
+      }
+      if (job.status === "failed") {
+        el.innerHTML = `<h2>${esc(job.title)}</h2><span class="badge failed">FAILED</span><p style="margin-top:10px;color:var(--red)">${esc(job.error)}</p>`;
+        return;
+      }
+      const d = job.review_data;
+      const report = d.report;
+      const findingsHtml = report.findings.length ? report.findings.map(f => `
+        <div class="finding">
+          <div class="finding-head">
+            <span class="badge ${f.severity}">${esc(f.severity)}</span>
+            <span class="pill">${esc(f.category)}</span>
+            <span class="mono" style="color:var(--accent)">${esc(f.file)}${f.line ? ':' + f.line : ''}</span>
+          </div>
+          <div style="font-weight:600;margin-bottom:4px;">${esc(f.title)}</div>
+          <div style="font-size:0.86rem;color:var(--muted);">${esc(f.explanation)}</div>
+          ${f.suggestion ? `<div style="margin-top:8px;font-size:0.84rem;color:var(--green);"><b>Suggestion:</b> ${esc(f.suggestion)}</div>` : ''}
+        </div>
+      `).join("") : '<div class="empty">No issues found — PR looks clean!</div>';
+
+      let hitlHtml = "";
+      if (job.status === "awaiting_approval") {
+        hitlHtml = `
+          <div class="hitl-bar">
+            <div>
+              <strong>Human-in-the-Loop Gate</strong>
+              <div style="font-size:0.82rem;color:var(--muted);">
+                ${d.inline_comments.length} grounded inline comment(s) ready for <code>${esc(d.pr_ref.owner)}/${esc(d.pr_ref.repo)}#${d.pr_ref.number}</code>.
+              </div>
+            </div>
+            <div class="hitl-actions">
+              <button class="btn btn-green" onclick="approveReview('${job.id}')">Approve &amp; Post to GitHub</button>
+              <button class="btn btn-red" onclick="rejectReview('${job.id}')">Reject</button>
+            </div>
+          </div>`;
+      } else if (job.status === "approved" && d.posted_review_url) {
+        hitlHtml = `<div style="margin-top:14px;color:var(--green);" class="mono">Approved &amp; posted: <a style="color:var(--accent);" href="${esc(d.posted_review_url)}" target="_blank">${esc(d.posted_review_url)}</a></div>`;
+      } else if (job.status === "rejected") {
+        hitlHtml = `<div style="margin-top:14px;color:var(--red);" class="mono">Rejected by human reviewer (not posted to GitHub).</div>`;
+      }
+
+      el.innerHTML = `
+        <div class="row" style="justify-content:space-between;flex-wrap:wrap;">
+          <h2>${esc(d.pr_title)}</h2>
+          <div class="row">
+            <span class="badge ${report.risk_level}">RISK: ${esc(report.risk_level)}</span>
+            <span class="badge ${job.status}">${esc(job.status)}</span>
+          </div>
+        </div>
+        <p style="font-size:0.82rem;color:var(--muted);margin-bottom:10px;" class="mono">
+          ${esc(d.pr_ref.owner)}/${esc(d.pr_ref.repo)}#${d.pr_ref.number} · by ${esc(d.pr_author)} ·
+          ${esc(job.provider)}/${esc(job.model)} · ${job.latency_ms}ms · ${job.tokens} tok · $${(job.cost_usd || 0).toFixed(6)}
+        </p>
+        <p style="font-size:0.9rem;">${esc(report.summary)}</p>
+        ${hitlHtml}
+        <h3 style="margin-top:18px;">Findings (${report.findings.length})</h3>
+        ${findingsHtml}
+      `;
+    }
+
+    async function approveReview(jobId) {
+      const res = await fetch(`/api/jobs/${jobId}/approve`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) { alert("Approve failed: " + (data.detail || res.statusText)); return; }
+      await loadJobs();
+      renderReviewDetail(data);
+    }
+
+    async function rejectReview(jobId) {
+      const res = await fetch(`/api/jobs/${jobId}/reject`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "Rejected from dashboard" }),
+      });
+      const data = await res.json();
+      await loadJobs();
+      renderReviewDetail(data);
+    }
+
+    function watchJobStream(jobId, onEvent) {
+      if (state.eventSource) { state.eventSource.close(); state.eventSource = null; }
+      const es = new EventSource(`/api/jobs/${jobId}/stream`);
+      state.eventSource = es;
+      es.onmessage = (evt) => {
+        const parsed = JSON.parse(evt.data);
+        onEvent(parsed);
+        if (parsed.type === "done" || parsed.type === "error") {
+          es.close();
+          state.eventSource = null;
+        }
+      };
+      es.onerror = () => { es.close(); state.eventSource = null; };
+    }
+
+    async function selectSolve(jobId) {
+      state.selectedSolveId = jobId;
+      renderJobLists();
+      const job = await (await fetch(`/api/jobs/${jobId}`)).json();
+      renderSolveDetail(job);
+      if (job.status === "queued" || job.status === "running") {
+        watchJobStream(jobId, async () => {
+          const updated = await (await fetch(`/api/jobs/${jobId}`)).json();
+          await loadJobs();
+          if (state.selectedSolveId === jobId) renderSolveDetail(updated);
+        });
+      }
+    }
+
+    function renderSolveDetail(job) {
+      const el = document.getElementById("solve-detail");
+      const stepEvents = (job.events || []).filter(e => e.type === "step");
+      const logHtml = stepEvents.length ? stepEvents.map(e => {
+        const s = e.data;
+        const calls = (s.tool_calls || []).map(tc => `${tc.name}(${tc.ok ? 'ok' : 'ERR'})`).join(", ") || "(text)";
+        return `<div class="step-line"><b>Step ${s.step}</b> [${esc(s.provider)}/${esc(s.model)}] ${esc(calls)} <span style="color:var(--muted)">(${s.latency_ms}ms, ${s.input_tokens + s.output_tokens} tok)</span></div>`;
+      }).join("") : `<div class="empty">Waiting for agent steps...</div>`;
+
+      const sd = job.solve_data;
+      const summaryHtml = sd ? `
+        <div style="margin-top:16px;">
+          <h3>Summary</h3>
+          <p style="font-size:0.9rem;margin-bottom:12px;">${esc(sd.summary)}</p>
+          <h3>Generated git diff</h3>
+          ${formatDiff(sd.git_diff)}
+        </div>` : (job.error ? `<p style="margin-top:12px;color:var(--red);">${esc(job.error)}</p>` : "");
+
+      el.innerHTML = `
+        <div class="row" style="justify-content:space-between;flex-wrap:wrap;">
+          <h2>${esc(job.title)}</h2>
+          <span class="badge ${job.status}">${esc(job.status)}</span>
+        </div>
+        <p class="mono" style="color:var(--muted);margin-bottom:12px;">
+          steps=${stepEvents.length} · tokens=${job.tokens} · cost=$${(job.cost_usd || 0).toFixed(6)}
+          ${sd ? ` · sandbox=${esc(sd.sandbox_mode)} · tests_passed=${sd.tests_passed}` : ''}
+        </p>
+        <h3>Live Trajectory Stream</h3>
+        <div class="stream-log">${logHtml}</div>
+        ${summaryHtml}
+      `;
+    }
+
+    async function loadEvalsAndTraces() {
+      const [evals, traces] = await Promise.all([
+        fetch("/api/evals").then(r => r.json()),
+        fetch("/api/traces").then(r => r.json()),
+      ]);
+
+      const eEl = document.getElementById("evals-container");
+      if (!evals.length) {
+        eEl.innerHTML = '<div class="empty">No eval reports found yet. Run <code>uv run pr-agent eval</code>.</div>';
+      } else {
+        eEl.innerHTML = `
+          <table>
+            <thead>
+              <tr><th>Label</th><th>Model</th><th>Sandbox</th><th>Pass@1 (Hidden)</th><th>FP</th><th>Avg Steps</th><th>Avg Time</th><th>Total Cost</th></tr>
+            </thead>
+            <tbody>
+              ${evals.map(r => `
+                <tr>
+                  <td><b>${esc(r.label)}</b></td>
+                  <td class="mono">${esc(r.model)}</td>
+                  <td class="mono">${esc(r.sandbox_mode)}</td>
+                  <td>
+                    <span class="bar-bg"><span class="bar-fill" style="width:${r.pass_at_1_pct}%"></span></span>
+                    <b>${r.passed_count}/${r.total_tasks} (${r.pass_at_1_pct}%)</b>
+                  </td>
+                  <td><span class="badge ${r.false_positive_count ? 'fail' : 'pass'}">${r.false_positive_count}</span></td>
+                  <td class="mono">${r.avg_steps}</td>
+                  <td class="mono">${r.avg_duration_s}s</td>
+                  <td class="mono">$${(r.total_cost_usd || 0).toFixed(6)}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>`;
+      }
+
+      const tEl = document.getElementById("traces-container");
+      if (!traces.length) {
+        tEl.innerHTML = '<div class="empty">No trace files found in traces/.</div>';
+      } else {
+        tEl.innerHTML = `
+          <table>
+            <thead>
+              <tr><th>Timestamp</th><th>Type</th><th>Target</th><th>Model</th><th>Tokens</th><th>File</th></tr>
+            </thead>
+            <tbody>
+              ${traces.map(t => `
+                <tr>
+                  <td class="mono">${esc((t.timestamp_utc || "").slice(0, 19).replace("T", " "))}</td>
+                  <td><span class="pill">${esc(t.run_type)}</span></td>
+                  <td class="mono">${esc(t.pr || t.repo || "-")}</td>
+                  <td class="mono">${esc(t.model || "-")}</td>
+                  <td class="mono">${t.total_tokens ?? (t.usage ? t.usage.total_tokens : (t.tokens ?? "-"))}</td>
+                  <td class="mono" style="color:var(--muted)">${esc(t._file)}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>`;
+      }
+    }
+
+    document.getElementById("btn-start-review").addEventListener("click", async () => {
+      const prUrl = document.getElementById("pr-url").value.trim();
+      if (!prUrl) return alert("Enter a GitHub PR URL or owner/repo#number.");
+      const useFallback = document.getElementById("review-fallback").checked;
+      const res = await fetch("/api/jobs/review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pr_url: prUrl, use_fallback: useFallback }),
+      });
+      const job = await res.json();
+      await loadJobs();
+      selectReview(job.id);
+    });
+
+    document.getElementById("btn-start-solve").addEventListener("click", async () => {
+      const repoPath = document.getElementById("solve-repo").value.trim();
+      const issue = document.getElementById("solve-issue").value.trim();
+      if (!repoPath || !issue) return alert("Enter both a local repository path and an issue description.");
+      const res = await fetch("/api/jobs/solve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          repo_path: repoPath,
+          issue,
+          sandbox_mode: document.getElementById("solve-sandbox").value,
+          test_cmd: document.getElementById("solve-cmd").value.trim() || "pytest",
+          max_steps: Number(document.getElementById("solve-steps").value) || 12,
+          use_fallback: document.getElementById("solve-fallback").checked,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) return alert("Failed: " + (data.detail || res.statusText));
+      await loadJobs();
+      selectSolve(data.id);
+    });
+
+    document.getElementById("btn-refresh-evals").addEventListener("click", loadEvalsAndTraces);
+
+    loadHealth();
+    loadJobs();
+  </script>
+</body>
+</html>

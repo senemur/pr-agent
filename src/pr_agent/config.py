@@ -24,8 +24,9 @@ class Settings(BaseSettings):
     fallback_base_url: str | None = Field(default=None, alias="FALLBACK_BASE_URL")
     fallback_model: str | None = Field(default=None, alias="FALLBACK_MODEL")
 
-    # GitHub API
+    # GitHub API & Webhooks
     github_token: str | None = Field(default=None, alias="GITHUB_TOKEN")
+    github_webhook_secret: str | None = Field(default=None, alias="GITHUB_WEBHOOK_SECRET")
 
     # Guardrails & Observability
     max_agent_steps: int = Field(default=15, ge=1, le=100, alias="MAX_AGENT_STEPS")

@@ -5,6 +5,7 @@ description = "Autonomous PR reviewer and issue-solving AI coding agent with mul
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "fastapi>=0.168.0",
     "google-genai>=1.0.0",
     "httpx>=0.28.0",
     "openai>=1.60.0",
@@ -13,6 +14,7 @@ dependencies = [
     "rich>=13.9.0",
     "tenacity>=9.0.0",
     "typer>=0.15.0",
+    "uvicorn>=0.56.0",
 ]
 
 [dependency-groups]

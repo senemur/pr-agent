@@ -79,6 +79,11 @@ uv run pr-agent solve --repo /path/to/repo --sandbox docker --issue-url owner/re
 uv run pr-agent eval --sandbox docker --label gemini-run
 uv run pr-agent eval --sandbox docker --fallback --label fallback-run
 uv run pr-agent eval-compare evals/results/<run1>.json evals/results/<run2>.json
+
+# Launch the AI-Native Control Plane Dashboard & GitHub Webhook Server
+uv run pr-agent serve --host 127.0.0.1 --port 8000
+# Open http://127.0.0.1:8000
+# Webhook endpoint: POST /webhooks/github (supports HMAC-SHA256 X-Hub-Signature-256)
 ```
 
 ## Development & Tests
@@ -93,4 +98,4 @@ uv run ruff check .
 - [x] **Phase 1:** Multi-provider LLM layer (Gemini + OpenAI-compatible fallback), GitHub PR client, line-grounded PR Reviewer, JSON traces.
 - [x] **Phase 2:** Network-isolated Docker sandbox, path-safe coding tools, custom tool-calling `IssueSolverAgent` loop with Verification Gate.
 - [x] **Phase 3:** 10-task Mini SWE-bench suite with anti-tampering hidden grader, false-positive detection, and model benchmark comparison.
-- [ ] **Phase 4:** GitHub Webhook server + live Human-in-the-Loop trace & Draft-PR approval web UI.
+- [x] **Phase 4:** FastAPI Control Plane (`pr-agent serve`), HMAC-SHA256 GitHub Webhook receiver (`@pr-agent review`), live SSE step streaming, Eval/Trace viewer, and Human-in-the-Loop approval gate.

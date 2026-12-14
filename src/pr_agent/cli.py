@@ -487,5 +487,28 @@ def eval_compare(
         console.print(f"[green]Saved comparison table to {out}[/green]")
 
 
+@app.command()
+def serve(
+    host: Annotated[
+        str,
+        typer.Option("--host", help="Bind host for the web dashboard and webhook server."),
+    ] = "127.0.0.1",
+    port: Annotated[
+        int,
+        typer.Option("--port", help="Port for the web dashboard and webhook server."),
+    ] = 8000,
+) -> None:
+    """Launch the AI-Native Control Plane Dashboard, SSE stream, and GitHub Webhook server."""
+    import uvicorn
+
+    from pr_agent.api import create_app
+
+    console.print(
+        f"[bold green]PR Agent Control Plane[/bold green] running at "
+        f"[cyan]http://{host}:{port}[/cyan] (Webhook: [dim]POST /webhooks/github[/dim])"
+    )
+    uvicorn.run(create_app(), host=host, port=port)
+
+
 if __name__ == "__main__":
     app()
