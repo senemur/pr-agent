@@ -1,5 +1,6 @@
 """Google Gemini LLM provider built on the official google-genai SDK."""
 
+import base64
 import re
 import time
 import uuid
@@ -61,8 +62,19 @@ class GeminiProvider(LLMProvider):
                 if msg.content:
                     parts.append(types.Part.from_text(text=msg.content))
                 for tc in msg.tool_calls:
+                    sig_bytes = (
+                        base64.b64decode(tc.thought_signature)
+                        if tc.thought_signature
+                        else None
+                    )
                     parts.append(
-                        types.Part.from_function_call(name=tc.name, args=tc.arguments)
+                        types.Part(
+                            function_call=types.FunctionCall(
+                                name=tc.name,
+                                args=tc.arguments,
+                            ),
+                            thought_signature=sig_bytes,
+                        )
                     )
                 if parts:
                     contents.append(types.Content(role="model", parts=parts))
@@ -162,11 +174,18 @@ class GeminiProvider(LLMProvider):
                         text_chunks.append(part.text)
                     if part.function_call:
                         fc = part.function_call
+                        raw_sig = getattr(part, "thought_signature", None)
+                        encoded_sig = (
+                            base64.b64encode(raw_sig).decode("ascii")
+                            if isinstance(raw_sig, (bytes, bytearray))
+                            else None
+                        )
                         tool_calls.append(
                             ToolCall(
                                 id=getattr(fc, "id", None) or f"call_{uuid.uuid4().hex[:12]}",
                                 name=fc.name or "",
                                 arguments=dict(fc.args) if fc.args else {},
+                                thought_signature=encoded_sig,
                             )
                         )
 

@@ -11,10 +11,11 @@ from rich.panel import Panel
 from rich.table import Table
 
 from pr_agent import __version__
-from pr_agent.agent import PRReviewer, ReviewRunResult
+from pr_agent.agent import AgentStep, IssueSolverAgent, PRReviewer, ReviewRunResult, SolveResult
 from pr_agent.config import get_settings
-from pr_agent.github import GitHubAPIError, GitHubClient
+from pr_agent.github import GitHubAPIError, GitHubClient, parse_issue_url
 from pr_agent.llm import LLMError, Message, create_llm_router
+from pr_agent.sandbox import SandboxMode, create_sandbox
 from pr_agent.tracing import save_trace
 
 app = typer.Typer(
@@ -234,6 +235,132 @@ def review(
         console.print(f"[dim]Saved JSON report to {json_out}[/dim]")
 
     _render_review(result, trace_path)
+
+
+@app.command()
+def solve(
+    repo: Annotated[
+        Path,
+        typer.Option("--repo", "-r", help="Path to the local git repository to work on."),
+    ],
+    issue: Annotated[
+        str | None,
+        typer.Option("--issue", "-i", help="Inline issue/bug description to solve."),
+    ] = None,
+    issue_url: Annotated[
+        str | None,
+        typer.Option(
+            "--issue-url",
+            help="GitHub issue URL or 'owner/repo#12' to fetch as the task description.",
+        ),
+    ] = None,
+    test_cmd: Annotated[
+        str,
+        typer.Option("--test-cmd", help="Default test command inside the sandbox."),
+    ] = "pytest",
+    sandbox_mode: Annotated[
+        SandboxMode,
+        typer.Option("--sandbox", help="Execution sandbox: 'auto', 'docker', or 'local'."),
+    ] = "auto",
+    max_steps: Annotated[
+        int | None,
+        typer.Option("--max-steps", help="Override maximum agent loop steps."),
+    ] = None,
+    fallback: Annotated[
+        bool,
+        typer.Option("--fallback", help="Use fallback LLM provider instead of primary."),
+    ] = False,
+) -> None:
+    """Autonomously diagnose and fix an issue in a local repository with sandboxed test runs."""
+    if not issue and not issue_url:
+        console.print("[red]Provide either --issue or --issue-url.[/red]")
+        raise typer.Exit(code=1)
+    if not repo.exists() or not repo.is_dir():
+        console.print(f"[red]Repository directory not found:[/red] {repo}")
+        raise typer.Exit(code=1)
+
+    settings = get_settings()
+    steps_limit = max_steps or settings.max_agent_steps
+
+    def _on_step(step: AgentStep) -> None:
+        calls = ", ".join(
+            f"{tc.name}({'ok' if tc.ok else 'err'})" for tc in step.tool_calls
+        ) or "(text only)"
+        tokens = step.input_tokens + step.output_tokens
+        console.print(
+            f"  [cyan]Step {step.step}[/cyan] \\[{step.provider}/{step.model}] "
+            f"{calls} [dim]({step.latency_ms}ms, {tokens} tok)[/dim]"
+        )
+
+    async def _run() -> SolveResult:
+        task_text = issue or ""
+        if issue_url:
+            ref = parse_issue_url(issue_url)
+            async with GitHubClient(token=settings.github_token) as gh:
+                gh_issue = await gh.get_issue(ref)
+            task_text = f"# {gh_issue.title}\n\n{gh_issue.body}"
+
+        sandbox = create_sandbox(repo, mode=sandbox_mode)
+        console.print(
+            f"[bold]Starting IssueSolverAgent[/bold] repo=[cyan]{repo.resolve()}[/cyan] "
+            f"sandbox=[yellow]{sandbox.mode}[/yellow] max_steps={steps_limit}"
+        )
+        router = create_llm_router(settings)
+        agent = IssueSolverAgent(
+            llm=router,
+            repo_path=repo,
+            sandbox=sandbox,
+            default_test_command=test_cmd,
+            max_steps=steps_limit,
+        )
+        return await agent.solve(
+            task_text,
+            use_fallback_only=fallback,
+            on_step=_on_step,
+        )
+
+    try:
+        result = asyncio.run(_run())
+    except (ValueError, RuntimeError, GitHubAPIError, LLMError) as exc:
+        console.print(f"[red]Solve failed:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    trace_path = save_trace(
+        settings.trace_dir,
+        "issue_solve",
+        {
+            "repo": str(repo.resolve()),
+            "issue_url": issue_url,
+            "status": result.status,
+            "tests_passed": result.tests_passed,
+            "sandbox_mode": result.sandbox_mode,
+            "total_steps": len(result.steps),
+            "total_tokens": result.total_tokens,
+            "total_cost_usd": result.total_cost_usd,
+            "summary": result.summary,
+            "git_diff": result.git_diff,
+            "steps": [s.model_dump() for s in result.steps],
+        },
+    )
+
+    color = "green" if result.status == "solved" else "yellow"
+    console.print(
+        Panel(
+            f"Status: [{color}]{result.status.upper()}[/{color}] | "
+            f"Tests passed: {result.tests_passed} | "
+            f"Steps: {len(result.steps)} | "
+            f"Sandbox: {result.sandbox_mode}\n\n"
+            f"{result.summary}",
+            title="Issue Solver Result",
+            border_style=color,
+        )
+    )
+    if result.git_diff:
+        console.print(Panel(result.git_diff, title="Generated git diff", border_style="cyan"))
+    console.print(
+        f"[dim]tokens={result.total_tokens} cost=${result.total_cost_usd:.6f} "
+        f"trace={trace_path}[/dim]"
+    )
 
 
 if __name__ == "__main__":

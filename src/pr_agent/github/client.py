@@ -5,7 +5,14 @@ from typing import Any
 
 import httpx
 
-from pr_agent.github.models import PRFile, PRReference, PullRequest, ReviewCommentPayload
+from pr_agent.github.models import (
+    GitHubIssue,
+    IssueReference,
+    PRFile,
+    PRReference,
+    PullRequest,
+    ReviewCommentPayload,
+)
 
 
 class GitHubAPIError(Exception):
@@ -151,4 +158,51 @@ class GitHubClient:
             json=payload,
         )
         self._raise_for_status(resp, f"posting review to PR {ref.full_name}")
+        return resp.json().get("html_url", "")
+
+    async def get_issue(self, ref: IssueReference) -> GitHubIssue:
+        """Fetch a GitHub Issue by reference."""
+        resp = await self._client.get(
+            f"/repos/{ref.owner}/{ref.repo}/issues/{ref.number}"
+        )
+        self._raise_for_status(resp, f"fetching issue {ref.full_name}")
+        data: dict[str, Any] = resp.json()
+        return GitHubIssue(
+            ref=ref,
+            title=data.get("title", ""),
+            body=data.get("body") or "",
+            author=(data.get("user") or {}).get("login", "unknown"),
+            state=data.get("state", "open"),
+            labels=[lbl.get("name", "") for lbl in data.get("labels", []) if isinstance(lbl, dict)],
+            html_url=data.get("html_url", ""),
+        )
+
+    async def create_pull_request(
+        self,
+        owner: str,
+        repo: str,
+        *,
+        title: str,
+        body: str,
+        head: str,
+        base: str = "main",
+        draft: bool = True,
+    ) -> str:
+        """Create a Pull Request (Draft by default for Human-in-the-Loop safety)."""
+        if not self._has_token:
+            raise GitHubAPIError(
+                "GITHUB_TOKEN is required to create a Pull Request.",
+                status_code=401,
+            )
+        resp = await self._client.post(
+            f"/repos/{owner}/{repo}/pulls",
+            json={
+                "title": title,
+                "body": body,
+                "head": head,
+                "base": base,
+                "draft": draft,
+            },
+        )
+        self._raise_for_status(resp, f"creating PR on {owner}/{repo}")
         return resp.json().get("html_url", "")

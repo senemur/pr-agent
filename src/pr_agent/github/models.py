@@ -7,6 +7,9 @@ from pydantic import BaseModel, Field
 _PR_URL_RE = re.compile(
     r"^https?://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+)/pull/(?P<number>\d+)(?:/.*)?$"
 )
+_ISSUE_URL_RE = re.compile(
+    r"^https?://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+)/issues/(?P<number>\d+)(?:/.*)?$"
+)
 _PR_SHORT_RE = re.compile(r"^(?P<owner>[^/\s#]+)/(?P<repo>[^/\s#]+)#(?P<number>\d+)$")
 
 
@@ -70,3 +73,43 @@ class ReviewCommentPayload(BaseModel):
     line: int
     body: str
     side: str = "RIGHT"
+
+
+class IssueReference(BaseModel):
+    """Uniquely identifies a GitHub Issue."""
+
+    owner: str
+    repo: str
+    number: int
+
+    @property
+    def full_name(self) -> str:
+        return f"{self.owner}/{self.repo}#{self.number}"
+
+
+class GitHubIssue(BaseModel):
+    """Normalized GitHub Issue payload."""
+
+    ref: IssueReference
+    title: str
+    body: str = ""
+    author: str = "unknown"
+    state: str = "open"
+    labels: list[str] = Field(default_factory=list)
+    html_url: str = ""
+
+
+def parse_issue_url(raw: str) -> IssueReference:
+    """Parse either 'https://github.com/owner/repo/issues/12' or 'owner/repo#12'."""
+    cleaned = raw.strip()
+    match = _ISSUE_URL_RE.match(cleaned) or _PR_SHORT_RE.match(cleaned)
+    if not match:
+        raise ValueError(
+            f"Invalid issue reference '{raw}'. Expected "
+            "'https://github.com/owner/repo/issues/12' or 'owner/repo#12'."
+        )
+    return IssueReference(
+        owner=match.group("owner"),
+        repo=match.group("repo"),
+        number=int(match.group("number")),
+    )
