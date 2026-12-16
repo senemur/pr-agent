@@ -1,5 +1,8 @@
 # PR Agent — Autonomous PR Reviewer & Issue-Solving AI Coding Agent
 
+[![CI](https://github.com/senemur/pr-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/senemur/pr-agent/actions/workflows/ci.yml)
+![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)
+
 A production-minded AI coding agent built **from first principles in Python** (no LangChain/CrewAI black-box wrappers), featuring:
 
 - **Resilient Multi-Provider LLM Layer:** Async Google Gemini (`google-genai` with multi-turn `thought_signature` preservation) + automatic exponential-backoff retry and seamless failover to any OpenAI-compatible provider (Cerebras, Groq, OpenRouter, GitHub Models, Ollama).
@@ -74,6 +77,10 @@ uv run pr-agent review https://github.com/owner/repo/pull/123 --post
 # Autonomously solve an issue in a local git repo inside Docker
 uv run pr-agent solve --repo /path/to/repo --sandbox docker --issue "Fix off-by-one bug in pagination"
 uv run pr-agent solve --repo /path/to/repo --sandbox docker --issue-url owner/repo#42
+
+# End-to-end GitHub Issue -> Clone -> Branch -> Sandbox Fix -> Draft PR (HITL)
+uv run pr-agent fix owner/repo#42 --sandbox docker
+uv run pr-agent fix owner/repo#42 --sandbox docker --open-pr
 
 # Run the Mini SWE-bench evaluation suite and compare models
 uv run pr-agent eval --sandbox docker --label gemini-run

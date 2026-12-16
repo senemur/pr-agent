@@ -6,6 +6,7 @@ import re
 from typing import Any
 
 _TRIGGER_REVIEW_RE = re.compile(r"@pr-agent\s+review\b", re.IGNORECASE)
+_TRIGGER_FIX_RE = re.compile(r"@pr-agent\s+fix\b", re.IGNORECASE)
 
 
 def verify_github_signature(
@@ -41,14 +42,24 @@ def extract_webhook_action(
         issue = payload.get("issue") or {}
         comment = payload.get("comment") or {}
         body = comment.get("body") or ""
-        # Only trigger PR review if the comment is on a Pull Request
+        html_url = issue.get("html_url")
+        if not isinstance(html_url, str) or not html_url:
+            return None
+
+        # Comment on a Pull Request: trigger automated PR review
         if "pull_request" in issue and _TRIGGER_REVIEW_RE.search(body):
-            html_url = issue.get("html_url")
-            if isinstance(html_url, str) and html_url:
-                return {
-                    "action": "review",
-                    "pr_url": html_url,
-                    "trigger": "issue_comment.@pr-agent",
-                }
+            return {
+                "action": "review",
+                "pr_url": html_url,
+                "trigger": "issue_comment.@pr-agent.review",
+            }
+
+        # Comment on a regular Issue: trigger Issue -> Branch -> Fix -> Draft PR workflow
+        if "pull_request" not in issue and _TRIGGER_FIX_RE.search(body):
+            return {
+                "action": "fix",
+                "issue_url": html_url,
+                "trigger": "issue_comment.@pr-agent.fix",
+            }
 
     return None

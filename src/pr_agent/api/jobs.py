@@ -10,7 +10,13 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from pr_agent.agent import AgentStep, IssueSolverAgent, PRReviewer
+from pr_agent.agent import (
+    AgentStep,
+    IssueSolverAgent,
+    IssueToPRWorkflow,
+    PreparedIssueFix,
+    PRReviewer,
+)
 from pr_agent.agent.reviewer import format_github_summary_body
 from pr_agent.config import Settings
 from pr_agent.github import GitHubClient, PRReference, ReviewCommentPayload
@@ -51,6 +57,7 @@ class AgentJob(BaseModel):
     events: list[dict[str, Any]] = Field(default_factory=list)
     review_data: dict[str, Any] | None = None
     solve_data: dict[str, Any] | None = None
+    fix_data: dict[str, Any] | None = None
     error: str | None = None
 
 
@@ -207,6 +214,22 @@ class JobManager:
         finally:
             self._close_streams(job.id)
 
+    async def approve_job(self, job_id: str) -> AgentJob:
+        """Human-in-the-Loop approval for either a PR Review or a GitHub Issue Draft PR."""
+        job = self._jobs.get(job_id)
+        if job is None:
+            raise KeyError(f"Job '{job_id}' not found.")
+        if job.status != "awaiting_approval":
+            raise ValueError(f"Job '{job_id}' is not awaiting approval.")
+
+        if job.kind == "review" and job.review_data:
+            return await self.approve_review_job(job_id)
+
+        if job.kind == "solve" and job.fix_data:
+            return await self.approve_issue_fix_job(job_id)
+
+        raise ValueError(f"Job '{job_id}' has no approvable payload.")
+
     async def approve_review_job(self, job_id: str) -> AgentJob:
         """Human-in-the-Loop approval: publish grounded review comments to GitHub."""
         job = self._jobs.get(job_id)
@@ -233,6 +256,155 @@ class JobManager:
         job.status = "approved"
         self._emit(job, "approved", {"status": "approved", "posted_review_url": posted_url})
         return job
+
+    async def approve_issue_fix_job(self, job_id: str) -> AgentJob:
+        """Human-in-the-Loop approval: commit, push branch, and open Draft PR on GitHub."""
+        job = self._jobs.get(job_id)
+        if job is None:
+            raise KeyError(f"Job '{job_id}' not found.")
+        if job.kind != "solve" or job.status != "awaiting_approval" or not job.fix_data:
+            raise ValueError(f"Job '{job_id}' is not awaiting Draft PR approval.")
+
+        prepared = PreparedIssueFix.model_validate(job.fix_data)
+        router = create_llm_router(self.settings)
+        async with self._github_factory() as gh:
+            workflow = IssueToPRWorkflow(llm=router, github=gh)
+            published = await workflow.publish_draft_pr(
+                prepared,
+                github_token=self.settings.github_token,
+                draft=True,
+            )
+
+        job.fix_data = published.model_dump()
+        job.status = "approved"
+        self._emit(
+            job,
+            "approved",
+            {
+                "status": "approved",
+                "draft_pr_url": published.draft_pr_url,
+                "commit_sha": published.commit_sha,
+            },
+        )
+        return job
+
+    def start_issue_fix_job(
+        self,
+        issue_url: str,
+        *,
+        sandbox_mode: SandboxMode = "auto",
+        test_cmd: str = "pytest",
+        max_steps: int | None = None,
+        use_fallback: bool = False,
+    ) -> AgentJob:
+        """Queue end-to-end GitHub Issue -> Clone -> Branch -> Solve -> HITL Draft PR job."""
+        job = AgentJob(
+            id=uuid.uuid4().hex[:8],
+            kind="solve",
+            status="queued",
+            title=f"Issue Fix: {issue_url}",
+        )
+        self._jobs[job.id] = job
+        self._emit(
+            job,
+            "status",
+            {"status": "queued", "message": f"Queued issue-to-PR workflow for {issue_url}"},
+        )
+
+        task = asyncio.create_task(
+            self._run_issue_fix(
+                job,
+                issue_url,
+                sandbox_mode=sandbox_mode,
+                test_cmd=test_cmd,
+                max_steps=max_steps or self.settings.max_agent_steps,
+                use_fallback=use_fallback,
+            )
+        )
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return job
+
+    async def _run_issue_fix(
+        self,
+        job: AgentJob,
+        issue_url: str,
+        *,
+        sandbox_mode: SandboxMode,
+        test_cmd: str,
+        max_steps: int,
+        use_fallback: bool,
+    ) -> None:
+        job.status = "running"
+        self._emit(
+            job,
+            "status",
+            {"status": "running", "message": f"Cloning repo and solving {issue_url}..."},
+        )
+        try:
+            router = create_llm_router(self.settings)
+
+            def _on_step(step: AgentStep) -> None:
+                job.provider = step.provider
+                job.model = step.model
+                job.tokens += step.input_tokens + step.output_tokens
+                job.cost_usd = round(job.cost_usd + step.cost_usd, 6)
+                self._emit(job, "step", step.model_dump())
+
+            async with self._github_factory() as gh:
+                workflow = IssueToPRWorkflow(llm=router, github=gh)
+                prepared = await workflow.prepare_fix(
+                    issue_url,
+                    github_token=self.settings.github_token,
+                    sandbox_mode=sandbox_mode,
+                    test_cmd=test_cmd,
+                    max_steps=max_steps,
+                    use_fallback_only=use_fallback,
+                    on_step=_on_step,
+                )
+
+            job.tokens = prepared.solve_result.total_tokens
+            job.cost_usd = prepared.solve_result.total_cost_usd
+            job.solve_data = prepared.solve_result.model_dump()
+            job.fix_data = prepared.model_dump()
+
+            if prepared.changed_files:
+                job.status = "awaiting_approval"
+            else:
+                job.status = "failed"
+                job.error = "Agent exited without producing any file modifications."
+
+            save_trace(
+                self.settings.trace_dir,
+                "dashboard_issue_to_pr",
+                {
+                    "job_id": job.id,
+                    "issue": prepared.issue.ref.full_name,
+                    "branch": prepared.branch_name,
+                    "status": job.status,
+                    "solve_status": prepared.solve_result.status,
+                    "tests_passed": prepared.solve_result.tests_passed,
+                    "changed_files": prepared.changed_files,
+                    "total_tokens": job.tokens,
+                    "total_cost_usd": job.cost_usd,
+                },
+            )
+            self._emit(
+                job,
+                "done",
+                {
+                    "status": job.status,
+                    "branch": prepared.branch_name,
+                    "changed_files": prepared.changed_files,
+                    "tests_passed": prepared.solve_result.tests_passed,
+                },
+            )
+        except Exception as exc:
+            job.status = "failed"
+            job.error = str(exc)
+            self._emit(job, "error", {"status": "failed", "error": str(exc)})
+        finally:
+            self._close_streams(job.id)
 
     def reject_review_job(self, job_id: str, *, reason: str = "") -> AgentJob:
         """Human-in-the-Loop rejection: discard review without posting to GitHub."""

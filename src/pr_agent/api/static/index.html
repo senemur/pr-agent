@@ -317,7 +317,36 @@
       <div class="grid">
         <div>
           <div class="card">
-            <h2>Autonomous Issue Solver</h2>
+            <h2>GitHub Issue → Draft PR (HITL)</h2>
+            <label for="fix-issue-url">GitHub Issue URL or shorthand</label>
+            <input type="text" id="fix-issue-url" placeholder="owner/repo#42 or https://github.com/.../issues/42" />
+            <div class="row">
+              <div style="flex:1">
+                <label for="fix-sandbox">Sandbox</label>
+                <select id="fix-sandbox">
+                  <option value="auto">auto (Docker if ready)</option>
+                  <option value="docker">docker (--network none)</option>
+                  <option value="local">local</option>
+                </select>
+              </div>
+              <div style="width:110px">
+                <label for="fix-steps">Max Steps</label>
+                <input type="number" id="fix-steps" value="15" min="1" max="50" />
+              </div>
+            </div>
+            <label for="fix-cmd">Test Command</label>
+            <input type="text" id="fix-cmd" value="pytest" />
+            <div class="checkbox-row">
+              <input type="checkbox" id="fix-fallback" />
+              <span>Use fallback provider only</span>
+            </div>
+            <button class="btn" id="btn-start-fix">Clone, Fix &amp; Prepare Draft PR</button>
+            <p class="mono" style="margin-top:10px;color:var(--muted);font-size:0.74rem;">
+              Clones repo, creates <code>fix/issue-N</code> branch, runs tests in Docker, and pauses for approval before pushing.
+            </p>
+          </div>
+          <div class="card">
+            <h2>Local Repo Solver</h2>
             <label for="solve-repo">Local Git Repository Path</label>
             <input type="text" id="solve-repo" placeholder="C:\path\to\local\repo" />
             <label for="solve-issue">Issue / Bug Description</label>
@@ -342,15 +371,15 @@
               <input type="checkbox" id="solve-fallback" />
               <span>Use fallback provider only</span>
             </div>
-            <button class="btn" id="btn-start-solve">Launch Solver Agent</button>
+            <button class="btn" id="btn-start-solve">Launch Local Solver</button>
           </div>
           <div class="card">
-            <h3>Solver Jobs</h3>
+            <h3>Solver &amp; Issue-to-PR Jobs</h3>
             <div id="solve-job-list"><div class="empty">No solver runs yet.</div></div>
           </div>
         </div>
         <div class="card" id="solve-detail">
-          <div class="empty">Launch an autonomous solver job to watch live tool-calling steps and inspect the resulting git diff.</div>
+          <div class="empty">Launch a GitHub Issue-to-PR workflow or local solver job to watch live tool-calling steps, inspect the diff, and approve Draft PR creation.</div>
         </div>
       </div>
     </section>
@@ -591,11 +620,36 @@
       }).join("") : `<div class="empty">Waiting for agent steps...</div>`;
 
       const sd = job.solve_data;
+      const fd = job.fix_data;
+
+      let hitlFixHtml = "";
+      if (fd && job.status === "awaiting_approval") {
+        hitlFixHtml = `
+          <div class="hitl-bar">
+            <div>
+              <strong>Human-in-the-Loop Draft PR Gate</strong>
+              <div style="font-size:0.82rem;color:var(--muted);">
+                Branch <code>${esc(fd.branch_name)}</code> → <code>${esc(fd.base_branch)}</code> ·
+                ${fd.changed_files.length} changed file(s): <code>${esc(fd.changed_files.join(", "))}</code>
+              </div>
+            </div>
+            <div class="hitl-actions">
+              <button class="btn btn-green" onclick="approveSolveFix('${job.id}')">Approve &amp; Open Draft PR</button>
+              <button class="btn btn-red" onclick="rejectSolveFix('${job.id}')">Reject</button>
+            </div>
+          </div>`;
+      } else if (fd && job.status === "approved" && fd.draft_pr_url) {
+        hitlFixHtml = `<div style="margin-top:14px;color:var(--green);" class="mono">Committed (${esc(fd.commit_sha)}) &amp; Draft PR opened: <a style="color:var(--accent);" href="${esc(fd.draft_pr_url)}" target="_blank">${esc(fd.draft_pr_url)}</a></div>`;
+      } else if (fd && job.status === "rejected") {
+        hitlFixHtml = `<div style="margin-top:14px;color:var(--red);" class="mono">Rejected by human reviewer (branch was NOT pushed to GitHub).</div>`;
+      }
+
       const summaryHtml = sd ? `
         <div style="margin-top:16px;">
           <h3>Summary</h3>
           <p style="font-size:0.9rem;margin-bottom:12px;">${esc(sd.summary)}</p>
-          <h3>Generated git diff</h3>
+          ${hitlFixHtml}
+          <h3 style="margin-top:16px;">Generated git diff</h3>
           ${formatDiff(sd.git_diff)}
         </div>` : (job.error ? `<p style="margin-top:12px;color:var(--red);">${esc(job.error)}</p>` : "");
 
@@ -612,6 +666,25 @@
         <div class="stream-log">${logHtml}</div>
         ${summaryHtml}
       `;
+    }
+
+    async function approveSolveFix(jobId) {
+      const res = await fetch(`/api/jobs/${jobId}/approve`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) { alert("Draft PR failed: " + (data.detail || res.statusText)); return; }
+      await loadJobs();
+      renderSolveDetail(data);
+    }
+
+    async function rejectSolveFix(jobId) {
+      const res = await fetch(`/api/jobs/${jobId}/reject`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "Rejected from dashboard" }),
+      });
+      const data = await res.json();
+      await loadJobs();
+      renderSolveDetail(data);
     }
 
     async function loadEvalsAndTraces() {
@@ -686,6 +759,26 @@
       const job = await res.json();
       await loadJobs();
       selectReview(job.id);
+    });
+
+    document.getElementById("btn-start-fix").addEventListener("click", async () => {
+      const issueUrl = document.getElementById("fix-issue-url").value.trim();
+      if (!issueUrl) return alert("Enter a GitHub Issue URL or owner/repo#number.");
+      const res = await fetch("/api/jobs/fix", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          issue_url: issueUrl,
+          sandbox_mode: document.getElementById("fix-sandbox").value,
+          test_cmd: document.getElementById("fix-cmd").value.trim() || "pytest",
+          max_steps: Number(document.getElementById("fix-steps").value) || 15,
+          use_fallback: document.getElementById("fix-fallback").checked,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) return alert("Failed: " + (data.detail || res.statusText));
+      await loadJobs();
+      selectSolve(data.id);
     });
 
     document.getElementById("btn-start-solve").addEventListener("click", async () => {

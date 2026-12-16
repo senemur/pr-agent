@@ -11,7 +11,15 @@ from rich.panel import Panel
 from rich.table import Table
 
 from pr_agent import __version__
-from pr_agent.agent import AgentStep, IssueSolverAgent, PRReviewer, ReviewRunResult, SolveResult
+from pr_agent.agent import (
+    AgentStep,
+    IssueSolverAgent,
+    IssueToPRWorkflow,
+    PreparedIssueFix,
+    PRReviewer,
+    ReviewRunResult,
+    SolveResult,
+)
 from pr_agent.config import get_settings
 from pr_agent.evals import (
     EvalReport,
@@ -22,7 +30,7 @@ from pr_agent.evals import (
     run_eval_suite,
     save_eval_report,
 )
-from pr_agent.github import GitHubAPIError, GitHubClient, parse_issue_url
+from pr_agent.github import GitHubAPIError, GitHubClient, GitOperationError, parse_issue_url
 from pr_agent.llm import LLMError, Message, create_llm_router
 from pr_agent.sandbox import SandboxMode, create_sandbox
 from pr_agent.tracing import save_trace
@@ -369,6 +377,128 @@ def solve(
     console.print(
         f"[dim]tokens={result.total_tokens} cost=${result.total_cost_usd:.6f} "
         f"trace={trace_path}[/dim]"
+    )
+
+
+@app.command()
+def fix(
+    issue_url: Annotated[
+        str,
+        typer.Argument(..., help="GitHub Issue URL or 'owner/repo#42' to clone and fix."),
+    ],
+    sandbox_mode: Annotated[
+        SandboxMode,
+        typer.Option("--sandbox", help="Execution sandbox: 'auto', 'docker', or 'local'."),
+    ] = "auto",
+    test_cmd: Annotated[
+        str,
+        typer.Option("--test-cmd", help="Default test command inside the sandbox."),
+    ] = "pytest",
+    max_steps: Annotated[
+        int | None,
+        typer.Option("--max-steps", help="Override maximum agent loop steps."),
+    ] = None,
+    open_pr: Annotated[
+        bool,
+        typer.Option(
+            "--open-pr",
+            help="Commit, push branch, and open a Draft PR on GitHub (requires GITHUB_TOKEN).",
+        ),
+    ] = False,
+    fallback: Annotated[
+        bool,
+        typer.Option("--fallback", help="Use fallback LLM provider instead of primary."),
+    ] = False,
+) -> None:
+    """End-to-end GitHub Issue -> Clone -> Branch -> Sandbox Fix -> Optional Draft PR."""
+    settings = get_settings()
+    steps_limit = max_steps or settings.max_agent_steps
+
+    def _on_step(step: AgentStep) -> None:
+        calls = ", ".join(
+            f"{tc.name}({'ok' if tc.ok else 'err'})" for tc in step.tool_calls
+        ) or "(text only)"
+        tokens = step.input_tokens + step.output_tokens
+        console.print(
+            f"  [cyan]Step {step.step}[/cyan] \\[{step.provider}/{step.model}] "
+            f"{calls} [dim]({step.latency_ms}ms, {tokens} tok)[/dim]"
+        )
+
+    async def _run() -> PreparedIssueFix:
+        router = create_llm_router(settings)
+        async with GitHubClient(token=settings.github_token) as gh:
+            workflow = IssueToPRWorkflow(llm=router, github=gh)
+            console.print(
+                f"[bold]Starting Issue-to-PR Workflow[/bold] issue=[cyan]{issue_url}[/cyan] "
+                f"sandbox=[yellow]{sandbox_mode}[/yellow] max_steps={steps_limit}"
+            )
+            prepared = await workflow.prepare_fix(
+                issue_url,
+                github_token=settings.github_token,
+                sandbox_mode=sandbox_mode,
+                test_cmd=test_cmd,
+                max_steps=steps_limit,
+                use_fallback_only=fallback,
+                on_step=_on_step,
+            )
+            if open_pr and prepared.changed_files:
+                prepared = await workflow.publish_draft_pr(
+                    prepared,
+                    github_token=settings.github_token,
+                    draft=True,
+                )
+            return prepared
+
+    try:
+        prepared = asyncio.run(_run())
+    except (ValueError, RuntimeError, GitHubAPIError, GitOperationError, LLMError) as exc:
+        console.print(f"[red]Issue-to-PR workflow failed:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    res = prepared.solve_result
+    trace_path = save_trace(
+        settings.trace_dir,
+        "issue_to_pr",
+        {
+            "issue": prepared.issue.ref.full_name,
+            "branch": prepared.branch_name,
+            "base_branch": prepared.base_branch,
+            "changed_files": prepared.changed_files,
+            "status": res.status,
+            "tests_passed": res.tests_passed,
+            "commit_sha": prepared.commit_sha,
+            "draft_pr_url": prepared.draft_pr_url,
+            "total_tokens": res.total_tokens,
+            "total_cost_usd": res.total_cost_usd,
+        },
+    )
+
+    color = "green" if res.status == "solved" else "yellow"
+    console.print(
+        Panel(
+            f"Issue: [cyan]{prepared.issue.ref.full_name}[/cyan] — {prepared.issue.title}\n"
+            f"Branch: [magenta]{prepared.branch_name}[/magenta] -> {prepared.base_branch}\n"
+            f"Status: [{color}]{res.status.upper()}[/{color}] | "
+            f"Tests passed: {res.tests_passed} | "
+            f"Changed files: {', '.join(prepared.changed_files) or 'none'}\n\n"
+            f"{res.summary}",
+            title="Issue-to-PR Workflow Result",
+            border_style=color,
+        )
+    )
+    if res.git_diff:
+        console.print(Panel(res.git_diff, title="Generated git diff", border_style="cyan"))
+    if prepared.draft_pr_url:
+        console.print(
+            f"[green]Opened Draft PR ({prepared.commit_sha}):[/green] {prepared.draft_pr_url}"
+        )
+    elif prepared.changed_files:
+        console.print(
+            f"[yellow]Dry-run mode (not pushed).[/yellow] Workspace: {prepared.workspace_dir}\n"
+            "Re-run with [bold]--open-pr[/bold] or use the Control Plane Dashboard to approve."
+        )
+    console.print(
+        f"[dim]tokens={res.total_tokens} cost=${res.total_cost_usd:.6f} trace={trace_path}[/dim]"
     )
 
 

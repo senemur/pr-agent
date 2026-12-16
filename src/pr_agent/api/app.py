@@ -13,7 +13,7 @@ from pr_agent.api.jobs import JobManager
 from pr_agent.api.webhook import extract_webhook_action, verify_github_signature
 from pr_agent.config import Settings, get_settings
 from pr_agent.evals import load_eval_report
-from pr_agent.github import GitHubAPIError
+from pr_agent.github import GitHubAPIError, GitOperationError
 from pr_agent.sandbox import SandboxMode, is_docker_available
 
 _STATIC_DIR = Path(__file__).parent / "static"
@@ -27,6 +27,14 @@ class StartReviewRequest(BaseModel):
 class StartSolveRequest(BaseModel):
     repo_path: str = Field(description="Absolute or relative path to a local git repository.")
     issue: str = Field(description="Bug or feature description to solve.")
+    sandbox_mode: SandboxMode = "auto"
+    test_cmd: str = "pytest"
+    max_steps: int | None = Field(default=None, ge=1, le=50)
+    use_fallback: bool = False
+
+
+class StartFixRequest(BaseModel):
+    issue_url: str = Field(description="GitHub Issue URL or 'owner/repo#42'.")
     sandbox_mode: SandboxMode = "auto"
     test_cmd: str = "pytest"
     max_steps: int | None = Field(default=None, ge=1, le=50)
@@ -115,14 +123,25 @@ def create_app(
         )
         return job.model_dump()
 
+    @app.post("/api/jobs/fix")
+    async def start_fix(req: StartFixRequest) -> dict[str, Any]:
+        job = manager.start_issue_fix_job(
+            req.issue_url,
+            sandbox_mode=req.sandbox_mode,
+            test_cmd=req.test_cmd,
+            max_steps=req.max_steps,
+            use_fallback=req.use_fallback,
+        )
+        return job.model_dump()
+
     @app.post("/api/jobs/{job_id}/approve")
     async def approve_job(job_id: str) -> dict[str, Any]:
         try:
-            job = await manager.approve_review_job(job_id)
+            job = await manager.approve_job(job_id)
             return job.model_dump()
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except (ValueError, GitHubAPIError) as exc:
+        except (ValueError, RuntimeError, GitHubAPIError, GitOperationError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/jobs/{job_id}/reject")
@@ -184,9 +203,13 @@ def create_app(
         if action is None:
             return {"accepted": False, "reason": f"Ignored event '{x_github_event}'."}
 
-        job = manager.start_review_job(action["pr_url"])
+        if action["action"] == "fix":
+            job = manager.start_issue_fix_job(action["issue_url"])
+        else:
+            job = manager.start_review_job(action["pr_url"])
         return {
             "accepted": True,
+            "action": action["action"],
             "trigger": action["trigger"],
             "job_id": job.id,
             "status": job.status,
